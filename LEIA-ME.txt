@@ -1,0 +1,9 @@
+NEONCUSTOM — instalação
+1. Instale Node.js 20 ou superior.
+2. Abra o terminal nesta pasta e execute npm install.
+3. Copie .env.example para .env e preencha WEBHOOK_TUNING e WEBHOOK_ZT com os webhooks dos respectivos canais do Discord (Configurações do canal > Integrações > Webhooks). Não compartilhe o .env.
+4. Defina SITE_PASSWORD para restringir o acesso. Usuário: neon. Use HTTPS ao publicar. Sem senha o site fica aberto.
+5. Execute npm start e abra http://localhost:3000.
+Para publicar, use hospedagem que execute Node.js e configure as variáveis de ambiente. Não funciona somente em hospedagem estática.
+Preços: edite public/catalog.js (usado pelo servidor e navegador). build_catalog.py é apenas o gerador inicial.
+O registro é enviado ao Discord, sem banco de dados próprio. Identidade do mecânico é declarada manualmente, não autenticada individualmente. Descontos são opções disponíveis para todos os usuários autorizados. Verifique sobreposição de pacotes e serviços antes de cobrar. Preços copiados dos itens visíveis nas imagens; reparos e kits de venda foram excluídos por não fazerem parte das duas abas solicitadas.
