@@ -8,6 +8,7 @@ module.exports = bot => {
  const say=(i,content)=>i.reply({content,ephemeral:true});
  const send=async(g,id,payload)=>{if(!id)return;const c=await g.channels.fetch(id);if(c?.isTextBased())return c.send(payload);};
  const commands=['hierarquia','painelregistro','painelup','promover','rebaixar'].map(n=>{let c=new SlashCommandBuilder().setName(n).setDescription({hierarquia:'Publica ou atualiza a hierarquia',painelregistro:'Publica painel de recrutamento',painelup:'Publica painel de promoção',promover:'Promove um cargo',rebaixar:'Rebaixa um cargo'}[n]);if(['promover','rebaixar'].includes(n))c.addUserOption(o=>o.setName('membro').setDescription('Funcionário').setRequired(true));return c.toJSON()});
+ commands.push(new SlashCommandBuilder().setName('mensagem').setDescription('Publicar uma mensagem personalizada em embed').setDefaultMemberPermissions(P.Administrator).addChannelOption(o=>o.setName('canal').setDescription('Canal de destino').addChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setRequired(true)).toJSON());
  const warm=new Map();
  async function loadMembers(g){if(!warm.has(g.id)){const pending=g.members.fetch().catch(e=>{warm.delete(g.id);throw e;});warm.set(g.id,pending);}await warm.get(g.id);}
  let hierarchyQueue=Promise.resolve();
@@ -29,6 +30,30 @@ module.exports = bot => {
  const lastNotify=new Map();
  const busy=new Set();
  bot.on(Events.InteractionCreate,async i=>{if(i.guildId!==cfg.guild)return;let lock;try{
+ if(i.isChatInputCommand()&&i.commandName==='mensagem'){
+ if(!i.memberPermissions?.has(P.Administrator))return say(i,'Apenas administradores podem publicar mensagens.');
+ const c=i.options.getChannel('canal',true);const perms=c.permissionsFor(i.guild.members.me);
+ if(!perms?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks]))return say(i,'O bot não tem permissão para publicar nesse canal.');
+ const modal=new ModalBuilder().setCustomId(`nc:mensagem:${c.id}`).setTitle('Criar mensagem — Neon Customs').addComponents(
+ row(new TextInputBuilder().setCustomId('titulo').setLabel('Título (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(256)),
+ row(new TextInputBuilder().setCustomId('conteudo').setLabel('Conteúdo da mensagem').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000)),
+ row(new TextInputBuilder().setCustomId('cor').setLabel('Cor hexadecimal').setStyle(TextInputStyle.Short).setRequired(true).setValue('#E32940').setMinLength(6).setMaxLength(7)));
+ return i.showModal(modal);
+ }
+ if(i.isModalSubmit()&&i.customId.startsWith('nc:mensagem:')){
+ if(!i.memberPermissions?.has(P.Administrator))return say(i,'Apenas administradores podem publicar mensagens.');
+ const hex=i.fields.getTextInputValue('cor').trim().replace(/^#/,'');
+ if(!/^[0-9a-fA-F]{6}$/.test(hex))return say(i,'Cor inválida. Use #E32940, por exemplo.');
+ const conteudo=i.fields.getTextInputValue('conteudo');const titulo=i.fields.getTextInputValue('titulo').trim();
+ if(!conteudo.trim())return say(i,'Escreva o conteúdo da mensagem.');
+ await i.deferReply({ephemeral:true});
+ const c=await i.guild.channels.fetch(i.customId.split(':')[2]);
+ if(!c||![ChannelType.GuildText,ChannelType.GuildAnnouncement].includes(c.type))return i.editReply('Canal não encontrado.');
+ if(!c.permissionsFor(i.guild.members.me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks]))return i.editReply('O bot não tem permissão para publicar nesse canal.');
+ const e=new EmbedBuilder().setDescription(conteudo).setColor(parseInt(hex,16));if(titulo)e.setTitle(titulo);
+ const msg=await c.send({embeds:[e],allowedMentions:{parse:[]}});
+ return i.editReply(`✅ Mensagem publicada em ${c}. [Abrir mensagem](${msg.url})`);
+ }
  if(i.isChatInputCommand()){
  if(!commands.some(c=>c.name===i.commandName))return;if(!staff(i))return say(i,'Sem permissão.');await i.deferReply({ephemeral:true});
  if(i.commandName==='hierarquia'){if(!cfg.hierarchy)throw Error('Configure CANAL_HIERARQUIA_ID');await hierarchy(i.guild,true);return i.editReply('Hierarquia atualizada.');}
