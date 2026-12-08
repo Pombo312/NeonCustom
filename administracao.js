@@ -23,7 +23,19 @@ module.exports = bot => {
  async function move(g,m,target,registration=false,identity=null){const rs=roles(),r=g.roles.cache.get(target.id),me=g.members.me;if(!r||r.position>=me.roles.highest.position||!m.manageable||m.id===me.id)throw Error('Verifique a hierarquia de cargos do bot.');const team=registration&&cfg.team?g.roles.cache.get(cfg.team):null;if(registration&&cfg.team&&!team)throw Error('Cargo da equipe inválido.');if(team&&team.position>=me.roles.highest.position)throw Error('Cargo da equipe acima do bot.');const remove=m.roles.cache.filter(x=>rs.some(y=>y.id===x.id)&&x.id!==r.id).map(x=>x.id);await m.roles.add([r.id,...(team?[team.id]:[])]);if(remove.length)await m.roles.remove(remove);let base=identity||m.displayName.replace(/^\[[^\]]+\]\s*/,'');await m.setNickname(`[${target.tag}] ${base}`.slice(0,32));}
  const rank=m=>roles().findIndex(r=>m.roles.cache.has(r.id));
  const safe=f=>Promise.resolve().then(f).catch(e=>console.error('Admin NeonCustom:',e.message));
- bot.once(Events.ClientReady,()=>safe(async()=>{if(!cfg.guild)return console.log('Admin: configure GUILD_ID');const g=await bot.guilds.fetch(cfg.guild);await g.commands.set(commands);refresh(g);console.log('Comandos administrativos sincronizados');}));
+ bot.once(Events.ClientReady,()=>safe(async()=>{if(!cfg.guild)return console.log('Admin: configure GUILD_ID');const g=await bot.guilds.fetch(cfg.guild);await g.commands.set(commands);refresh(g);console.log('Comandos administrativos sincronizados');
+ // Remove somente duplicatas globais dos comandos que este módulo registra no servidor.
+ // Não altera comandos de outros aplicativos nem comandos globais com outros nomes.
+ try {
+   const globalCommands = await bot.application.commands.fetch();
+   const localNames = new Set(commands.map(c => c.name));
+   for (const command of globalCommands.values()) {
+     if (command.type === 1 && localNames.has(command.name)) {
+       await bot.application.commands.delete(command.id);
+       console.log('Comando global duplicado removido: /' + command.name);
+     }
+   }
+ } catch (error) { console.error('Limpeza de comandos globais:', error.message); }}));
  let timer;function refresh(g){clearTimeout(timer);timer=setTimeout(async()=>{try{await hierarchy(g);}catch(e){console.error('Hierarquia NeonCustom:',e.message);const seconds=Number(e.retryAfter??e.data?.retry_after);if(/rate limit/i.test(e.message)||e.code===429){clearTimeout(timer);timer=setTimeout(()=>refresh(g),Math.max(35000,Number.isFinite(seconds)?seconds*1000+1000:0));}}},2000);}
  bot.on(Events.ShardResume,()=>{warm.clear();const g=bot.guilds.cache.get(cfg.guild);if(g)refresh(g);});
  bot.on(Events.GuildRoleUpdate,(a,b)=>{if(b.guild.id===cfg.guild&&a.name!==b.name)refresh(b.guild);});
