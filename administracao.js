@@ -9,6 +9,12 @@ module.exports = bot => {
  const send=async(g,id,payload)=>{if(!id)return;const c=await g.channels.fetch(id);if(c?.isTextBased())return c.send(payload);};
  const commands=['hierarquia','painelregistro','painelup','promover','rebaixar'].map(n=>{let c=new SlashCommandBuilder().setName(n).setDescription({hierarquia:'Publica ou atualiza a hierarquia',painelregistro:'Publica painel de recrutamento',painelup:'Publica painel de promoção',promover:'Promove um cargo',rebaixar:'Rebaixa um cargo'}[n]);if(['promover','rebaixar'].includes(n))c.addUserOption(o=>o.setName('membro').setDescription('Funcionário').setRequired(true));return c.toJSON()});
  commands.push(new SlashCommandBuilder().setName('mensagem').setDescription('Publicar uma mensagem personalizada em embed').setDefaultMemberPermissions(P.Administrator).addChannelOption(o=>o.setName('canal').setDescription('Canal de destino').addChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setRequired(true)).toJSON());
+ commands.push(new SlashCommandBuilder().setName('painelticket').setDescription('Publica o painel de atendimento geral').toJSON());
+ const generalTypes=[{id:'duvidas',label:'Dúvidas',emoji:'❓',description:'Informações e orientações gerais'},{id:'suporte',label:'Suporte',emoji:'🔧',description:'Problemas com serviços ou sistemas'},{id:'denuncia',label:'Denúncias',emoji:'⚠️',description:'Relatar irregularidades à equipe'},{id:'sugestao',label:'Sugestões',emoji:'💡',description:'Enviar ideias para a mecânica'},{id:'outros',label:'Outros assuntos',emoji:'📋',description:'Demais solicitações'}];
+ const generalCategory=()=>env.CATEGORIA_TICKETS_GERAIS_ID;
+ const generalStaff=()=>env.CARGO_ATENDIMENTO_ID||cfg.staff;
+ const canGeneral=i=>i.memberPermissions?.has(P.Administrator)||i.member?.roles?.cache?.has(generalStaff());
+ const generalActions=()=>row(btn('nc:generalnotify','Notificar Equipe',ButtonStyle.Secondary).setEmoji('🔔'),btn('nc:generalleave','Sair do Ticket',ButtonStyle.Secondary).setEmoji('🚪'),btn('nc:generalclose','Fechar Ticket',ButtonStyle.Danger).setEmoji('🔒'));
  const warm=new Map();
  async function loadMembers(g){if(!warm.has(g.id)){const pending=g.members.fetch().catch(e=>{warm.delete(g.id);throw e;});warm.set(g.id,pending);}await warm.get(g.id);}
  let hierarchyQueue=Promise.resolve();
@@ -30,6 +36,36 @@ module.exports = bot => {
  const lastNotify=new Map();
  const busy=new Set();
  bot.on(Events.InteractionCreate,async i=>{if(i.guildId!==cfg.guild)return;let lock;try{
+ if(i.isChatInputCommand()&&i.commandName==='painelticket'){
+ if(!staff(i)&&!canGeneral(i))return say(i,'Sem permissão.');
+ await i.deferReply({ephemeral:true});
+ const category=await i.guild.channels.fetch(generalCategory()||'0').catch(()=>null);
+ if(category?.type!==ChannelType.GuildCategory||!i.guild.roles.cache.has(generalStaff()))throw Error('Configure CATEGORIA_TICKETS_GERAIS_ID e o cargo de atendimento.');
+ await i.channel.send({embeds:[embed('🎫 CENTRAL DE ATENDIMENTO | NEON CUSTOMS','Bem-vindo(a) à central de atendimento da Neon Customs! Selecione abaixo a opção que melhor representa o motivo do seu contato.').setThumbnail(i.guild.iconURL()||bot.user.displayAvatarURL()).addFields({name:'📂 Opções disponíveis',value:generalTypes.map(t=>`${t.emoji} **${t.label}** — ${t.description}`).join('\n')},{name:'📌 Orientações',value:'Após selecionar, um canal privado será criado. Explique sua situação com clareza, envie provas se necessário e aguarde a equipe. Não abra tickets duplicados.'}).setFooter({text:'Neon Customs • Central de atendimento'})],components:[row(new StringSelectMenuBuilder().setCustomId('nc:generalopen').setPlaceholder('Selecione o motivo do atendimento').addOptions(generalTypes.map(t=>({label:t.label,value:t.id,emoji:t.emoji,description:t.description}))))],allowedMentions:{parse:[]}});
+ return i.editReply('Painel de atendimento publicado.');
+ }
+ if(i.isStringSelectMenu()&&i.customId==='nc:generalopen'){
+ const type=generalTypes.find(t=>t.id===i.values[0]);if(!type)return say(i,'Opção inválida.');
+ lock=`general-open:${i.guildId}:${i.user.id}`;if(busy.has(lock)){lock=null;return say(i,'Seu ticket está sendo criado.');}busy.add(lock);
+ await i.deferReply({ephemeral:true});
+ const category=await i.guild.channels.fetch(generalCategory()||'0').catch(()=>null),role=i.guild.roles.cache.get(generalStaff());
+ if(category?.type!==ChannelType.GuildCategory||!role||role.id===i.guild.id)throw Error('Categoria ou cargo de atendimento inválido.');
+ const channels=await i.guild.channels.fetch();const existing=channels.find(c=>c?.topic?.startsWith(`nc-general:${i.user.id}:`));if(existing)return i.editReply('Você já possui um ticket de atendimento. Aguarde o encerramento pela equipe.');
+ const c=await i.guild.channels.create({name:`${type.id}-${i.user.id}`,type:ChannelType.GuildText,parent:category.id,topic:`nc-general:${i.user.id}:${type.id}`,permissionOverwrites:[{id:i.guild.id,deny:[P.ViewChannel]},{id:i.user.id,allow:[P.ViewChannel,P.SendMessages,P.AttachFiles,P.ReadMessageHistory],deny:[P.CreatePublicThreads,P.CreatePrivateThreads]},{id:role.id,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles]},{id:bot.user.id,allow:[P.ViewChannel,P.SendMessages,P.ManageChannels,P.ReadMessageHistory,P.EmbedLinks]}]});
+ try{await c.send({embeds:[embed('🔧 Atendimento Neon Customs',`Seja bem-vindo(a) <@${i.user.id}> ao seu atendimento! Explique o motivo do contato e envie informações ou provas, se necessário.`).setThumbnail(i.guild.iconURL()||bot.user.displayAvatarURL()).addFields({name:'📁 Categoria',value:`${type.emoji} ${type.label}`,inline:true},{name:'👤 Solicitante',value:`<@${i.user.id}>`,inline:true},{name:'📌 Orientações',value:'**Notificar Equipe** chama os responsáveis. **Sair do Ticket** remove seu acesso. Somente a equipe pode fechar o atendimento.'}).setFooter({text:'Neon Customs • Central de atendimento'})],components:[generalActions()],allowedMentions:{parse:[]}});}catch(e){await c.delete('Falha ao criar painel').catch(()=>{});throw e;}
+ return i.editReply(`Ticket criado: ${c}`);
+ }
+ if(i.isButton()&&['nc:generalnotify','nc:generalleave','nc:generalclose'].includes(i.customId)){
+ const match=i.channel?.topic?.match(/^nc-general:(\d+):([a-z]+)$/);if(!match)return say(i,'Ticket inválido.');const owner=match[1],action=i.customId;
+ if(action==='nc:generalclose'&&!canGeneral(i))return say(i,'Somente a equipe responsável pode fechar o ticket.');
+ if(action==='nc:generalleave'&&i.user.id!==owner)return say(i,'Somente o solicitante pode sair por este botão.');
+ if(action==='nc:generalnotify'&&i.user.id!==owner&&!canGeneral(i))return say(i,'Sem permissão.');
+ lock=i.channelId;if(busy.has(lock)){lock=null;return say(i,'Ticket em processamento.');}busy.add(lock);await i.deferReply({ephemeral:true});
+ const c=await i.guild.channels.fetch(i.channelId,{force:true});if(!c||c.topic!==i.channel.topic)throw Error('Ticket inválido.');
+ if(action==='nc:generalnotify'){const last=lastNotify.get(c.id)||0;if(Date.now()-last<300000)return i.editReply('Aguarde 5 minutos entre notificações.');const role=generalStaff();if(!role||!i.guild.roles.cache.has(role))throw Error('Cargo de atendimento inválido.');await c.send({content:`<@&${role}> • Atendimento solicitado por <@${i.user.id}>.`,allowedMentions:{roles:[role],users:[]}});lastNotify.set(c.id,Date.now());return i.editReply('Equipe notificada.');}
+ if(action==='nc:generalleave'){await c.permissionOverwrites.edit(owner,{ViewChannel:false,SendMessages:false});await c.send({embeds:[embed('Solicitante saiu do ticket',`<@${owner}> saiu do atendimento. O ticket continua disponível para a equipe.`)],allowedMentions:{parse:[]}});return i.editReply('Você saiu do ticket.');}
+ await c.send({embeds:[embed('🔒 Encerramento de atendimento',`Este ticket será fechado e excluído em **10 segundos**.\nEncerrado por: <@${i.user.id}>.`)],allowedMentions:{parse:[]}});await i.editReply('O ticket será excluído em 10 segundos.').catch(()=>{});await new Promise(r=>setTimeout(r,10000));try{await c.delete(`Ticket encerrado por ${i.user.tag}`);lastNotify.delete(c.id);}catch(e){await c.send('Não foi possível excluir o ticket. Verifique as permissões do bot.').catch(()=>{});throw e;}return;
+ }
  if(i.isChatInputCommand()&&i.commandName==='mensagem'){
  if(!i.memberPermissions?.has(P.Administrator))return say(i,'Apenas administradores podem publicar mensagens.');
  const c=i.options.getChannel('canal',true);const perms=c.permissionsFor(i.guild.members.me);
